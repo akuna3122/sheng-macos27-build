@@ -260,7 +260,16 @@ jobs:
               end = s.index('#endif\n', pos)
               s = s[:end] + '#else\n  DeleteSecureBootVariables ();\n' + s[end:]
               sb.write_text(s)
-              print('patched SecureBootHandler to delete Secure Boot keys when ENABLE_SECUREBOOT=0')
+              inf = Path('uefi-sheng/Silicon/Silicium/SiliciumPkg/Library/SecureBootHandlerLib/SecureBootHandlerLib.inf')
+              it = inf.read_text()
+              if 'SecurityPkg/SecurityPkg.dec' not in it:
+                  assert '  CryptoPkg/CryptoPkg.dec\n' in it
+                  it = it.replace('  CryptoPkg/CryptoPkg.dec\n', '  CryptoPkg/CryptoPkg.dec\n  SecurityPkg/SecurityPkg.dec\n', 1)
+              if '  SecureBootVariableLib\n' not in it:
+                  assert '  MuSecureBootKeySelectorLib\n' in it
+                  it = it.replace('  MuSecureBootKeySelectorLib\n', '  MuSecureBootKeySelectorLib\n  SecureBootVariableLib\n', 1)
+              inf.write_text(it)
+              print('patched SecureBootHandler + INF to delete Secure Boot keys when ENABLE_SECUREBOOT=0')
           path.write_text(text)
           # The build cache may restore a 210 GiB Data seed; remove it so a fresh 96 GiB seed is made.
           seed = Path(os.environ['WORK_DIR']) / 'runtime/data.dbr'
