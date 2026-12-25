@@ -315,12 +315,19 @@ jobs:
           mtype -i "$PAYLOAD" ::/EFI/UniXNU/unixnu.toml | grep -n -E 'timeout|id = "(xnu|ubuntu|install)"|title = "(Boot|Ubuntu|Initialize)'
           cd UniXNU
           ./unixnu bootimg -D ../device --os macos-27 --uefi ../uefi-sheng
-          cp -f "$WORK_DIR/boot/boot.img" "$WORK_DIR/boot/boot-12gb.img"
           cd ..
           python3 - <<'PY'
-          import hashlib, json, os
+          import hashlib, json, os, shutil
           from pathlib import Path
           work = Path(os.environ['WORK_DIR'])
+          src = work / 'boot/boot.img'
+          dst = work / 'boot/boot-12gb.img'
+          print('boot files before rename:', src.stat().st_size, dst.exists(), 'dst_is_dir=', dst.is_dir(), 'dst_is_symlink=', dst.is_symlink())
+          if dst.exists() and not dst.is_symlink() and dst.is_dir():
+              raise SystemExit('unexpected directory at ' + str(dst))
+          if dst.is_symlink() or dst.exists():
+              dst.unlink()
+          shutil.copyfile(src, dst)
           manifest_path = work / 'package.manifest.json'
           manifest = json.loads(manifest_path.read_text())
           for name in ('boot.img', 'payload.img'):
