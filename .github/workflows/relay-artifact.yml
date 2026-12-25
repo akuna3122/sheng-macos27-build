@@ -1,0 +1,73 @@
+name: relay-macos-artifact
+
+on:
+  workflow_dispatch:
+    inputs:
+      artifact_name:
+        description: Artifact name to relay
+        required: true
+        default: sheng-macos-27-16k
+      run_id:
+        description: Source workflow run id
+        required: true
+        default: '51742260648'
+      release_tag:
+        description: Release tag for relayed assets
+        required: true
+        default: macos-27.3-26C5035r-16k-bundle
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.release_tag }}
+      ART: ${{ inputs.artifact_name }}
+      SRC_RUN: ${{ inputs.run_id }}
+    steps:
+      - name: Check runner disk before download
+        run: df -h .
+      - name: Download artifact from completed build
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.artifact_name }}
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: payload
+      - name: Create release
+        run: |
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "macOS 27.3 (26C5035r) 12GB build artifacts" --notes "Relayed official UniXNU-sheng v1.0.0 macOS 27.3 build artifacts from Actions run $SRC_RUN. See MANIFEST.txt for file paths, sizes and SHA-256."
+      - name: List and prepare payload
+        run: |
+          set -euo pipefail
+          echo '--- payload ---'
+          find payload -type f -printf '%s\t%p\n' | sort -nr
+          mkdir -p upload
+          : > upload/MANIFEST.txt
+          while IFS= read -r -d '' f; do
+            rel="${f#payload/}"
+            safe="$(printf '%s' "$rel" | sed -e 's#/#__#g' -e 's/ /_/g')"
+            size=$(stat -c %s "$f")
+            sha=$(sha256sum "$f" | cut -d' ' -f1)
+            printf '%s\t%s\t%s\n' "$size" "$sha" "$rel" >> upload/MANIFEST.txt
+            if [ "$size" -gt 1900000000 ]; then
+              split -b 1800M -d -a 3 -- "$f" "upload/${safe}.part."
+            else
+              cp -- "$f" "upload/${safe}"
+            fi
+          done < <(find payload -type f -print0)
+          ls -lh upload
+      - name: Upload release assets
+        run: |
+          set -euo pipefail
+          for f in upload/*; do
+            echo "uploading $f ($(stat -c %s "$f") bytes)"
+            gh release upload "$TAG" "$f" --clobber -R "$GITHUB_REPOSITORY"
+          done
+      - name: Show final release asset list
+        run: gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json url,assets --jq '{url,assets:[.assets[]|{name,size,url}]}'
