@@ -314,7 +314,7 @@ jobs:
           mdir -i "$PAYLOAD" ::/EFI/UniXNU/Payloads/Ubuntu
           mtype -i "$PAYLOAD" ::/EFI/UniXNU/unixnu.toml | grep -n -E 'timeout|id = "(xnu|ubuntu|install)"|title = "(Boot|Ubuntu|Initialize)'
           cd UniXNU
-          ./unixnu bootimg -D ../device --os macos-27
+          ./unixnu bootimg -D ../device --os macos-27 --uefi ../uefi-sheng
           cp -f "$WORK_DIR/boot/boot.img" "$WORK_DIR/boot/boot-12gb.img"
           cd ..
           python3 - <<'PY'
