@@ -41,6 +41,10 @@ on:
         description: UniXNU menu countdown seconds (1 stock; 5 makes dual-boot selection easier)
         type: string
         default: "1"
+      secure_boot:
+        description: ENABLE_SECUREBOOT build define (1 stock; 0 disables Secure Boot for unsigned Linux EFI stub)
+        type: string
+        default: "1"
 
 permissions:
   contents: read
@@ -228,6 +232,7 @@ jobs:
           DATA_GIB: ${{ inputs.data_gib }}
           USERDATA_LAST_LBA: ${{ inputs.userdata_last_lba }}
           MENU_TIMEOUT: ${{ inputs.menu_timeout }}
+          SECURE_BOOT: ${{ inputs.secure_boot }}
           WORK_DIR: ${{ steps.refs.outputs.work_dir }}
         run: |
           python3 - <<'PY'
@@ -241,6 +246,21 @@ jobs:
           text = re.sub(r'^"data_gib" = 210$', f'"data_gib" = {int(os.environ["DATA_GIB"])}', text, count=1, flags=re.M)
           text = re.sub(r'^"last_lba" = 64007162$', f'"last_lba" = {int(os.environ["USERDATA_LAST_LBA"])}', text, count=1, flags=re.M)
           text = re.sub(r'^"timeout" = 1$', f'"timeout" = {int(os.environ["MENU_TIMEOUT"])}', text, count=1, flags=re.M)
+          assert re.search(r'^"ENABLE_SECUREBOOT" = "1"$', text, re.M), 'expected ENABLE_SECUREBOOT=1 in board.toml'
+          text = re.sub(r'^"ENABLE_SECUREBOOT" = "1"$', f'"ENABLE_SECUREBOOT" = "{os.environ["SECURE_BOOT"]}"', text, count=1, flags=re.M)
+          if os.environ['SECURE_BOOT'] == '0':
+              sb = Path('uefi-sheng/Silicon/Silicium/SiliciumPkg/Library/SecureBootHandlerLib/SecureBootHandler.c')
+              s = sb.read_text()
+              inc = '#include <Library/SecureBootHandlerLib.h>'
+              assert inc in s
+              if '#include <Library/SecureBootVariableLib.h>' not in s:
+                  s = s.replace(inc, inc + '\n#include <Library/SecureBootVariableLib.h>', 1)
+              marker = '  // Enroll Secure Boot Keys\n'
+              pos = s.index(marker)
+              end = s.index('#endif\n', pos)
+              s = s[:end] + '#else\n  DeleteSecureBootVariables ();\n' + s[end:]
+              sb.write_text(s)
+              print('patched SecureBootHandler to delete Secure Boot keys when ENABLE_SECUREBOOT=0')
           path.write_text(text)
           # The build cache may restore a 210 GiB Data seed; remove it so a fresh 96 GiB seed is made.
           seed = Path(os.environ['WORK_DIR']) / 'runtime/data.dbr'
