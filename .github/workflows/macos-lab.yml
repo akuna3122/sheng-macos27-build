@@ -29,6 +29,18 @@ on:
         description: Kernel cache to export
         type: string
         default: ""
+      data_gib:
+        description: macOS persistent APFS Data size in GiB (210 stock; use 96 for half-storage dual boot)
+        type: string
+        default: "210"
+      userdata_last_lba:
+        description: Last 4 KiB LBA of the macOS userdata partition
+        type: string
+        default: "64007162"
+      menu_timeout:
+        description: UniXNU menu countdown seconds (1 stock; 5 makes dual-boot selection easier)
+        type: string
+        default: "1"
 
 permissions:
   contents: read
@@ -210,6 +222,32 @@ jobs:
             ${{ steps.refs.outputs.work_dir }}/tree/.cache/xnu-work
             ${{ steps.refs.outputs.work_dir }}/tree/.cache/fakeroot
             ${{ steps.refs.outputs.work_dir }}/tree/build/xnu
+
+      - name: Patch layout for half-storage dual boot
+        env:
+          DATA_GIB: ${{ inputs.data_gib }}
+          USERDATA_LAST_LBA: ${{ inputs.userdata_last_lba }}
+          MENU_TIMEOUT: ${{ inputs.menu_timeout }}
+          WORK_DIR: ${{ steps.refs.outputs.work_dir }}
+        run: |
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          path = Path('device/board.toml')
+          text = path.read_text()
+          assert re.search(r'^"data_gib" = 210$', text, re.M), 'expected stock data_gib 210 in board.toml'
+          assert re.search(r'^"last_lba" = 64007162$', text, re.M), 'expected stock userdata last_lba'
+          assert re.search(r'^"timeout" = 1$', text, re.M), 'expected stock menu timeout 1'
+          text = re.sub(r'^"data_gib" = 210$', f'"data_gib" = {int(os.environ["DATA_GIB"])}', text, count=1, flags=re.M)
+          text = re.sub(r'^"last_lba" = 64007162$', f'"last_lba" = {int(os.environ["USERDATA_LAST_LBA"])}', text, count=1, flags=re.M)
+          text = re.sub(r'^"timeout" = 1$', f'"timeout" = {int(os.environ["MENU_TIMEOUT"])}', text, count=1, flags=re.M)
+          path.write_text(text)
+          # The build cache may restore a 210 GiB Data seed; remove it so a fresh 96 GiB seed is made.
+          seed = Path(os.environ['WORK_DIR']) / 'runtime/data.dbr'
+          if seed.exists():
+              seed.unlink()
+          print('patched data_gib', os.environ['DATA_GIB'], 'last_lba', os.environ['USERDATA_LAST_LBA'], 'timeout', os.environ['MENU_TIMEOUT'], 'removed_seed', not seed.exists())
+          PY
 
       - name: Prepare installation
         working-directory: UniXNU
