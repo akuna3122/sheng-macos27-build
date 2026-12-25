@@ -254,7 +254,7 @@ jobs:
               inc = '#include <Library/SecureBootHandlerLib.h>'
               assert inc in s
               if '#include <Library/SecureBootVariableLib.h>' not in s:
-                  s = s.replace(inc, inc + '\n#include <UefiSecureBoot.h>\n#include <Library/SecureBootVariableLib.h>', 1)
+                  s = s.replace(inc, inc + '\n#include <UefiSecureBoot.h>\n#include <Guid/ImageAuthentication.h>\n#include <Library/SecureBootVariableLib.h>', 1)
               elif '#include <UefiSecureBoot.h>' not in s:
                   s = s.replace('#include <Library/SecureBootVariableLib.h>', '#include <UefiSecureBoot.h>\n#include <Library/SecureBootVariableLib.h>', 1)
               marker = '  // Enroll Secure Boot Keys\n'
