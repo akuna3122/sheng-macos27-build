@@ -1,0 +1,74 @@
+name: relay-split-macos-files
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Source build run id
+        required: true
+      artifact_name:
+        description: Source artifact name
+        required: true
+        default: sheng-macos-27-16k
+      release_tag:
+        description: Release tag
+        required: true
+      file_names:
+        description: Space-separated basenames to publish
+        required: true
+        default: boot-12gb.img boot.img kernel.macho package.manifest.json data.dbr userdata-root.json userdata-root.img.zst
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.release_tag }}
+      ART: ${{ inputs.artifact_name }}
+      SRC_RUN: ${{ inputs.run_id }}
+      FILE_NAMES: ${{ inputs.file_names }}
+    steps:
+      - name: Download full build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.artifact_name }}
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: payload
+      - name: Create release if absent
+        run: gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "macOS 27.3 128GiB + Windows 11 build files" --notes "Selected files relayed from Actions run $SRC_RUN (artifact $ART). Files larger than 1.66 GiB are split into .partNNN; reassemble then verify MANIFEST.txt."
+      - name: Select, hash and split large files
+        run: |
+          set -euo pipefail
+          mkdir -p upload
+          : > upload/MANIFEST.txt
+          SPLIT_BYTES=$((1700*1024*1024))
+          for name in $FILE_NAMES; do
+            mapfile -t hits < <(find payload -type f -name "$name" -print)
+            if [ "${#hits[@]}" -ne 1 ]; then echo "expected exactly one $name, got ${#hits[@]}" >&2; find payload -maxdepth 3 -type f -printf '%s %p\n' >&2; exit 1; fi
+            f="${hits[0]}"
+            size=$(stat -c %s "$f"); sha=$(sha256sum "$f" | cut -d' ' -f1)
+            if [ "$size" -gt "$SPLIT_BYTES" ]; then
+              split -b 1700M -d -a 3 -- "$f" "upload/${name}.part"
+              printf 'ORIG\t%s\t%s\t%s\n' "$size" "$sha" "$name" >> upload/MANIFEST.txt
+              for part in upload/${name}.part*; do printf 'PART\t%s\t%s\n' "$(stat -c %s "$part")" "$(sha256sum "$part" | cut -d' ' -f1)" "$(basename "$part")" >> upload/MANIFEST.txt; done
+              echo "split $name size=$size sha256=$sha"
+            else
+              cp -- "$f" "upload/$name"
+              printf 'FILE\t%s\t%s\t%s\n' "$size" "$sha" "$name" >> upload/MANIFEST.txt
+              echo "selected $name size=$size sha256=$sha"
+            fi
+          done
+          echo '--- manifest ---'; cat upload/MANIFEST.txt; echo '--- upload ---'; ls -lh upload | head -60; df -h /
+      - name: Upload release assets
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          for f in upload/*; do echo "uploading $(basename "$f") $(stat -c %s "$f")"; gh release upload "$TAG" "$f" --clobber -R "$GITHUB_REPOSITORY"; done
+      - name: Show release assets
+        run: gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[]|[.name,.size]|@tsv'
