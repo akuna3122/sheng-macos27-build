@@ -143,6 +143,22 @@ def transform_install_cmd(text: str) -> str:
         lines.pop()
     lines.append("")
     lines.extend(HELPER_BLOCK)
+    # SHARED-EFI v1.1: Windows does not auto-assign a drive letter to an ESP; assign it before backup.
+    try:
+        letter_i = lines.index(":shared_efi_backup_letter_ok")
+    except ValueError as exc:
+        raise TransformError("missing :shared_efi_backup_letter_ok anchor") from exc
+    letter_fix = [
+        "rem SHARED-EFI-CUSTOM v1.1: Windows does not auto-letter an ESP; assign it before backup",
+        'if exist "!ESP_LTR!:\\EFI\\UniXNU\\unixnu.toml" goto :shared_efi_backup_have_unixnu',
+        'echo [SHARED-EFI] Assigning drive letter !ESP_LTR!: to verified ESP Disk %UFS_DISK% Part 30...',
+        '> X:\\dp_shared_esp_assign.txt echo select disk %UFS_DISK%',
+        '>> X:\\dp_shared_esp_assign.txt echo select partition 30',
+        '>> X:\\dp_shared_esp_assign.txt echo assign letter=!ESP_LTR!',
+        'diskpart /s X:\\dp_shared_esp_assign.txt >> "%LOG%" 2>&1',
+        'ping -n 4 127.0.0.1 >nul',
+    ]
+    lines[letter_i + 1:letter_i + 1] = letter_fix
     out = "\n".join(lines) + "\n"
     out = out.replace("\n", newline)
     verify_transformed_cmd(out)
