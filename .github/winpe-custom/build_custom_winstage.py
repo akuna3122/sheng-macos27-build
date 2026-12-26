@@ -214,13 +214,6 @@ def main(argv: list[str] | None = None) -> int:
                 "(then python3 -c \"import hivex\"). Without it generate_payload.py silently "
                 "skips WinShengGptGuard.sys + WinShengPeAudit.exe + WinPE testsigning BCD."
             )
-    spec = importlib.util.spec_from_file_location("winsheng_generate_payload_staged", staging / "installer" / "generate_payload.py")
-    if spec is None or spec.loader is None:
-        raise SystemExit("ERROR: cannot load staged generate_payload.py")
-    gp = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = gp
-    spec.loader.exec_module(gp)
-
     # 3b. Ubuntu GitHub runner 无 loop device：把上游的 Linux mount 调用替换为 7z 解包回退（仅改 staging 副本）
     if sys.platform != "darwin":
         gen_path = staging / "installer" / "generate_payload.py"
@@ -238,6 +231,12 @@ def main(argv: list[str] | None = None) -> int:
         gen_path.unlink()  # 断开 staging 硬链接，绝不修改上游文件
         gen_path.write_text(gen_src.replace(old_mount, new_mount, 1), encoding="utf-8")
         print('[stage] Linux loop-mount fallback installed: 7z ISO extraction')
+    spec = importlib.util.spec_from_file_location("winsheng_generate_payload_staged", staging / "installer" / "generate_payload.py")
+    if spec is None or spec.loader is None:
+        raise SystemExit("ERROR: cannot load staged generate_payload.py")
+    gp = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = gp
+    spec.loader.exec_module(gp)
 
     # 4. monkeypatch generate_pe_install_cmd -> shared-EFI transform
     captured: dict = {}
