@@ -1,0 +1,73 @@
+name: winpe-custom
+on:
+  workflow_dispatch:
+    inputs:
+      win_pass:
+        description: Windows local admin password
+        type: string
+        default: '6314991'
+permissions:
+  contents: read
+jobs:
+  winpe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout build helpers
+        uses: actions/checkout@v4
+      - name: Free runner disk space
+        run: |
+          set -euxo pipefail
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/share/boost /usr/local/lib/node_modules /usr/share/swift /usr/local/.ghcup /usr/local/share/powershell /opt/google /opt/microsoft /usr/share/az_* /usr/local/share/chromium /usr/lib/jvm 2>/dev/null || true
+          sudo apt-get clean
+          df -h /
+      - name: Install WinPE build tools including hivex
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq wimtools mtools dosfstools p7zip-full curl unzip python3-hivex
+          python3 -c 'import hivex; print("hivex ok")'
+          wimlib-imagex --version | head -1
+          which mkfs.vfat mcopy mmd
+      - name: Download official Windows 11 ARM64 en-US ISO
+        run: |
+          set -euo pipefail
+          ISO=Win11_ARM64_en-US.iso
+          curl -fL --retry 5 --retry-delay 3 -o "$ISO" 'https://software-static.download.prss.microsoft.com/dbazure/888969d5-f34g-4e03-ac9d-1f9786c66749/26200.6584.250915-1905.25h2_ge_release_svc_refresh_CLIENT_CONSUMER_A64FRE_en-us.iso'
+          ls -l "$ISO"
+          echo '32cde0071ed8086b29bb6c8c3bf17ba9e3cdf43200537434a811a9b6cc2711a1  Win11_ARM64_en-US.iso' | sha256sum -c -
+      - name: Download and verify SharkyWoA v1.9.3 upstream
+        run: |
+          set -euo pipefail
+          curl -fL --retry 5 -o SharkyWoA-sheng-installer-v1.9.3.zip 'https://github.com/SharkyWoA/SharkyWoA-sheng/releases/download/v1.9.3/SharkyWoA-sheng-installer-v1.9.3.zip'
+          echo 'c84af7363141a8b5e67a276e7315f7a5a22a4f263c1b67896b1bb8cc21c9d10f  SharkyWoA-sheng-installer-v1.9.3.zip' | sha256sum -c -
+          unzip -q SharkyWoA-sheng-installer-v1.9.3.zip
+          ls -ld SharkyWoA-sheng
+      - name: Build shared-EFI custom WinPE (v2.1.4.2 audit + hivex guard)
+        env:
+          WIN_PASS: ${{ inputs.win_pass }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/winpe-custom/build_custom_winstage.py --upstream-dir "$GITHUB_WORKSPACE/SharkyWoA-sheng" --iso "$GITHUB_WORKSPACE/Win11_ARM64_en-US.iso" --work-dir "$GITHUB_WORKSPACE/wpe-build" --stage-img "$GITHUB_WORKSPACE/winstage.img" --report-dir "$GITHUB_WORKSPACE/wpe-build/report" --audit-exe "$GITHUB_WORKSPACE/.github/winpe-custom/assets/WinShengPeAudit.v2.1.4.2.exe" --win-gb 94 --username sheng --password "$WIN_PASS" --index 0 2>&1 | tee "$GITHUB_WORKSPACE/wpe-build/run.log"
+          ls -lh "$GITHUB_WORKSPACE/winstage.img"
+          sha256sum "$GITHUB_WORKSPACE/winstage.img" | tee "$GITHUB_WORKSPACE/wpe-build/winstage.sha256"
+      - name: Summarize outputs and disk
+        if: always()
+        run: |
+          df -h / || true
+          ls -lh winstage.img wpe-build/report 2>/dev/null || true
+          find wpe-build -maxdepth 2 -type f -printf '%s %p\n' 2>/dev/null | head -60 || true
+      - name: Upload customized WinPE image and report
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: winpe-custom-v2142-audit
+          compression-level: 0
+          path: |
+            winstage.img
+            wpe-build/winstage.sha256
+            wpe-build/run.log
+            wpe-build/report/*
+          if-no-files-found: error
