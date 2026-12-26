@@ -45,6 +45,10 @@ on:
         description: ENABLE_SECUREBOOT build define (1 stock; 0 disables Secure Boot for unsigned Linux EFI stub)
         type: string
         default: "1"
+      reuse_payload_url:
+        description: Optional URL of a proven payload.img to repack with the new firmware (keeps existing macOS Data identity)
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -307,6 +311,7 @@ jobs:
             --uefi ../uefi-sheng
 
       - name: Inject Ubuntu 26.04 Linux entry into UniXNU payload
+        if: inputs.reuse_payload_url == ''
         env:
           WORK_DIR: ${{ steps.refs.outputs.work_dir }}
           SHENG_RAM_GB: '12'
@@ -372,6 +377,45 @@ jobs:
           size = boot.stat().st_size
           assert size <= 196608 * 1024, f'new boot image {size} exceeds boot_a (192 MiB)'
           print('injected Ubuntu entry; new boot-12gb.img bytes', size, 'sha256', hashlib.sha256(boot.read_bytes()).hexdigest())
+          PY
+
+      - name: Repack proven macOS-matched payload with secureboot-off firmware
+        if: inputs.reuse_payload_url != ''
+        env:
+          WORK_DIR: ${{ steps.refs.outputs.work_dir }}
+          REUSE_PAYLOAD_URL: ${{ inputs.reuse_payload_url }}
+        run: |
+          set -euo pipefail
+          PAYLOAD="$WORK_DIR/payload/payload.img"
+          echo "reusing payload from $REUSE_PAYLOAD_URL"
+          curl -fL --retry 3 -o "$PAYLOAD" "$REUSE_PAYLOAD_URL"
+          echo "3016d74808744f28226660e9397a3bbdcb109a0aa3af422a2764590e3961f36d  $PAYLOAD" | shasum -a 256 -c -
+          cd UniXNU
+          ./unixnu bootimg -D ../device --os macos-27 --uefi ../uefi-sheng
+          cd ..
+          python3 - <<'PY'
+          import hashlib, json, os, shutil
+          from pathlib import Path
+          work = Path(os.environ['WORK_DIR'])
+          src = work / 'boot/boot.img'
+          dst = work / 'boot/boot-12gb.img'
+          print('boot files before rename:', src.stat().st_size, dst.exists(), 'dst_is_dir=', dst.is_dir(), 'dst_is_symlink=', dst.is_symlink())
+          if dst.exists() and not dst.is_symlink() and dst.is_dir():
+              raise SystemExit('unexpected directory at ' + str(dst))
+          if dst.is_symlink() or dst.exists():
+              dst.unlink()
+          shutil.copyfile(src, dst)
+          manifest_path = work / 'package.manifest.json'
+          manifest = json.loads(manifest_path.read_text())
+          for name in ('boot.img', 'payload.img'):
+              file = work / 'boot/boot.img' if name == 'boot.img' else work / 'payload/payload.img'
+              manifest['outputs'][name] = {'bytes': file.stat().st_size, 'sha256': hashlib.sha256(file.read_bytes()).hexdigest()}
+          manifest_path.write_text(json.dumps(manifest, indent=2) + '\n')
+          boot = work / 'boot/boot.img'
+          size = boot.stat().st_size
+          assert size <= 196608 * 1024, f'boot image {size} exceeds boot_a (192 MiB)'
+          print('reused proven payload with new firmware; new boot-12gb.img bytes', size, 'sha256', hashlib.sha256(boot.read_bytes()).hexdigest())
+          print('payload sha256', manifest['outputs']['payload.img']['sha256'])
           PY
 
       - name: Build root storage
