@@ -1,0 +1,55 @@
+name: hyperos-fetch
+on:
+  workflow_dispatch:
+    inputs:
+      which:
+        description: 'os3fastboot, os4recovery, or both'
+        type: choice
+        default: both
+        options: [both, os3fastboot, os4recovery]
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: os3fastboot
+            url: https://cdnorg.d.miui.com/OS3.0.306.0.WNXCNXM/sheng_images_OS3.0.306.0.WNXCNXM_20260911.0000.00_16.0_cn_1e29f3b855.tgz
+            name: sheng_images_OS3.0.306.0.WNXCNXM_20260911.0000.00_16.0_cn_1e29f3b855.tgz
+            md5: 1e29f3b85543fec39ffdf0f6816d9ca6
+            size: '9577551875'
+          - id: os4recovery
+            url: https://cdnorg.d.miui.com/OS4.0.4.0.XNXCNXM/sheng-ota_full-OS4.0.4.0.XNXCNXM-user-17.0-6200ca6cb6.zip
+            name: sheng-ota_full-OS4.0.4.0.XNXCNXM-user-17.0-6200ca6cb6.zip
+            md5: 6200ca6cb65d13a375340a251994c1d0
+            size: '8926333943'
+    steps:
+      - name: Check selection
+        id: sel
+        run: |
+          if [ "${{ inputs.which }}" = both ] || [ "${{ inputs.which }}" = "${{ matrix.id }}" ]; then echo run=yes >> $GITHUB_OUTPUT; else echo run=no >> $GITHUB_OUTPUT; fi
+      - name: Install aria2
+        if: steps.sel.outputs.run == 'yes'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq aria2
+      - name: Download
+        if: steps.sel.outputs.run == 'yes'
+        run: |
+          mkdir -p dl
+          aria2c -x 8 -s 8 -k 4M --file-allocation=none --console-log-level=notice --summary-interval=30 --max-tries=30 --retry-wait=5 --allow-overwrite=true -d dl -o "${{ matrix.name }}" "${{ matrix.url }}"
+          ls -l dl
+          echo '--- md5 ---'
+          md5sum "dl/${{ matrix.name }}"
+          test "$(md5sum "dl/${{ matrix.name }}" | awk '{print $1}')" = "${{ matrix.md5 }}"
+          test "$(stat -c%s "dl/${{ matrix.name }}")" = "${{ matrix.size }}"
+          echo VERIFIED_OK
+      - name: Upload artifact
+        if: steps.sel.outputs.run == 'yes'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.id }}
+          path: dl/${{ matrix.name }}
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
