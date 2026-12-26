@@ -43,7 +43,7 @@ jobs:
           python3 - <<'PY'
           import struct
           b=open('winesp.img','rb').read(512)
-          bps=int.from_bytes(b[11:13],'little'); spc=b[13]; rsvd=int.from_bytes(b[14:16],'little'); nf=int.from_bytes(b[16],'little'); fsz=int.from_bytes(b[36:40],'little'); tot=int.from_bytes(b[32:36],'little');
+          bps=int.from_bytes(b[11:13],'little'); spc=b[13]; rsvd=int.from_bytes(b[14:16],'little'); nf=b[16]; fsz=int.from_bytes(b[36:40],'little'); tot=int.from_bytes(b[32:36],'little');
           clusters=(tot-rsvd-nf*fsz)//spc; print('BPB bps',bps,'spc',spc,'clusters',clusters); assert bps==4096 and clusters>=65525
           PY
       - name: Publish winesp.img to release
