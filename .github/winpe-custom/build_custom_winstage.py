@@ -221,6 +221,24 @@ def main(argv: list[str] | None = None) -> int:
     sys.modules[spec.name] = gp
     spec.loader.exec_module(gp)
 
+    # 3b. Ubuntu GitHub runner 无 loop device：把上游的 Linux mount 调用替换为 7z 解包回退（仅改 staging 副本）
+    if sys.platform != "darwin":
+        gen_path = staging / "installer" / "generate_payload.py"
+        gen_src = gen_path.read_text(encoding="utf-8")
+        old_mount = '            subprocess.check_call(["mount", "-o", "loop,ro", str(iso_path), str(mount_dir)])'
+        if gen_src.count(old_mount) != 1:
+            raise SystemExit("ERROR: expected exactly one Linux loop-mount call in staged generate_payload.py")
+        new_mount = '\n'.join([
+            '            try:',
+            '                subprocess.check_call(["mount", "-o", "loop,ro", str(iso_path), str(mount_dir)])',
+            '            except subprocess.CalledProcessError:',
+            '                print("[iso] loop mount unavailable; extracting ISO with 7z into temp dir", flush=True)',
+            '                subprocess.check_call(["7z", "x", "-bd", "-y", f"-o{mount_dir}", str(iso_path)], stdout=subprocess.DEVNULL)',
+        ])
+        gen_path.unlink()  # 断开 staging 硬链接，绝不修改上游文件
+        gen_path.write_text(gen_src.replace(old_mount, new_mount, 1), encoding="utf-8")
+        print('[stage] Linux loop-mount fallback installed: 7z ISO extraction')
+
     # 4. monkeypatch generate_pe_install_cmd -> shared-EFI transform
     captured: dict = {}
     orig_generate = gp.generate_pe_install_cmd
