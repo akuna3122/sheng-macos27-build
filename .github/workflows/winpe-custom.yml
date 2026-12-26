@@ -50,6 +50,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/wpe-build"
           python3 .github/winpe-custom/build_custom_winstage.py --upstream-dir "$GITHUB_WORKSPACE/SharkyWoA-sheng" --iso "$GITHUB_WORKSPACE/Win11_ARM64_en-US.iso" --work-dir "$GITHUB_WORKSPACE/wpe-build" --stage-img "$GITHUB_WORKSPACE/winstage.img" --report-dir "$GITHUB_WORKSPACE/wpe-build/report" --audit-exe "$GITHUB_WORKSPACE/.github/winpe-custom/assets/WinShengPeAudit.v2.1.4.2.exe" --win-gb 94 --username sheng --password "$WIN_PASS" --index 0 2>&1 | tee "$GITHUB_WORKSPACE/wpe-build/run.log"
           ls -lh "$GITHUB_WORKSPACE/winstage.img"
           sha256sum "$GITHUB_WORKSPACE/winstage.img" | tee "$GITHUB_WORKSPACE/wpe-build/winstage.sha256"
