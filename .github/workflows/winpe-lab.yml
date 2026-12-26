@@ -1,0 +1,64 @@
+name: winpe-lab
+on:
+  workflow_dispatch:
+    inputs:
+      win_user:
+        description: Windows local admin username
+        type: string
+        default: sheng
+      win_pass:
+        description: Windows password (empty = auto-logon)
+        type: string
+        default: '6314991'
+permissions:
+  contents: read
+jobs:
+  winpe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - name: Install tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq wimtools mtools dosfstools p7zip-full curl unzip
+          wimlib-imagex --version | head -1; mkfs.vfat --help 2>&1 | head -1; mcopy --version | head -1
+      - name: Download official Windows 11 ARM64 en-US ISO
+        run: |
+          set -euo pipefail
+          ISO=Win11_ARM64_en-US.iso
+          curl -fL --retry 5 --retry-delay 3 -o "$ISO" 'https://software-static.download.prss.microsoft.com/dbazure/888969d5-f34g-4e03-ac9d-1f9786c66749/26200.6584.250915-1905.25h2_ge_release_svc_refresh_CLIENT_CONSUMER_A64FRE_en-us.iso'
+          ls -l "$ISO"
+          echo '32cde0071ed8086b29bb6c8c3bf17ba9e3cdf43200537434a811a9b6cc2711a1  Win11_ARM64_en-US.iso' | sha256sum -c -
+      - name: Download SharkyWoA-sheng v1.9.3 installer
+        run: |
+          set -euo pipefail
+          curl -fL --retry 5 -o SharkyWoA-sheng-installer-v1.9.3.zip 'https://github.com/SharkyWoA/SharkyWoA-sheng/releases/download/v1.9.3/SharkyWoA-sheng-installer-v1.9.3.zip'
+          echo 'c84af7363141a8b5e67a276e7315f7a5a22a4f263c1b67896b1bb8cc21c9d10f  SharkyWoA-sheng-installer-v1.9.3.zip' | sha256sum -c -
+          unzip -q SharkyWoA-sheng-installer-v1.9.3.zip
+      - name: Generate customized-stage baseline WinPE image
+        env:
+          WIN_USER: ${{ inputs.win_user }}
+          WIN_PASS: ${{ inputs.win_pass }}
+        run: |
+          set -euo pipefail
+          cd SharkyWoA-sheng
+          python3 installer/generate_payload.py --action install --mode dual --win-gb 94 --esp-part 30 --stage-part 31 --win-part 32 --username "$WIN_USER" --password "$WIN_PASS" --index 0 --non-interactive --flash-uefi no --iso "$GITHUB_WORKSPACE/Win11_ARM64_en-US.iso" --out "$GITHUB_WORKSPACE/out_winpe" --build-stage-img "$GITHUB_WORKSPACE/winstage.img" --stage-mb 0 2>&1 | tee "$GITHUB_WORKSPACE/winpe-generate.log"
+      - name: Summarize outputs
+        run: |
+          set -euo pipefail
+          { date -u; ls -lh winstage.img; sha256sum winstage.img; find out_winpe -maxdepth 2 -type f -printf '%s %p\n' | sort -k2 | head -80; } | tee winpe-build-manifest.txt
+      - name: Upload WinPE image and small control files
+        uses: actions/upload-artifact@v4
+        with:
+          name: winpe-v1.9.3-baseline
+          compression-level: 0
+          path: |
+            winstage.img
+            winpe-build-manifest.txt
+            winpe-generate.log
+            out_winpe/WinShengPeInstall.cmd
+            out_winpe/unattend.xml
+            out_winpe/*.json
+            out_winpe/*.txt
+          if-no-files-found: error
