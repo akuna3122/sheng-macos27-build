@@ -1,0 +1,53 @@
+name: mk-winesp
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag containing winesp-input.zip
+        type: string
+        required: true
+        default: macos-27.3-26C5035r-16k-win11-128gib-r1
+permissions:
+  contents: write
+jobs:
+  winesp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.release_tag }}
+    steps:
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq dosfstools mtools unzip zip
+      - name: Download and unpack winesp input
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p winesp-input.zip -O winesp-input.zip
+          echo '45010c02b7c70894eacfcd9fd40d6d132c7f555091b53e2fbae53e1166f79c16  winesp-input.zip' | sha256sum -c -
+          unzip -q winesp-input.zip -d winesp
+          find winesp -maxdepth 4 -type f -printf '%s %p\n' | sort -k2
+      - name: Create 1 GiB 4K-sector FAT32 shared ESP image and inject files
+        run: |
+          set -euo pipefail
+          truncate -s 1073741824 winesp.img
+          mkfs.vfat -F 32 -S 4096 -s 1 -n WINESP winesp.img
+          cd winesp
+          MTOOLS_SKIP_CHECK=1 mcopy -i ../winesp.img -s EFI sharky-boot.cfg ::/
+          echo '--- root ---'; MTOOLS_SKIP_CHECK=1 mdir -i ../winesp.img ::/
+          echo '--- UniXNU ---'; MTOOLS_SKIP_CHECK=1 mdir -i ../winesp.img ::/EFI/UniXNU
+          sha256sum ../winesp.img | sed 's#  ../#  #' | tee ../winesp.img.sha256
+          ls -l ../winesp.img
+          cd ..
+          python3 - <<'PY'
+          import struct
+          b=open('winesp.img','rb').read(512)
+          bps=int.from_bytes(b[11:13],'little'); spc=b[13]; rsvd=int.from_bytes(b[14:16],'little'); nf=int.from_bytes(b[16],'little'); fsz=int.from_bytes(b[36:40],'little'); tot=int.from_bytes(b[32:36],'little');
+          clusters=(tot-rsvd-nf*fsz)//spc; print('BPB bps',bps,'spc',spc,'clusters',clusters); assert bps==4096 and clusters>=65525
+          PY
+      - name: Publish winesp.img to release
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" winesp.img winesp.img.sha256 --clobber -R "$GITHUB_REPOSITORY"
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[]|select(.name|startswith("winesp"))|[.name,.size]|@tsv'
