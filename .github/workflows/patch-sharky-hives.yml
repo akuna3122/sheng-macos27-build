@@ -1,0 +1,29 @@
+name: patch-sharky-hives
+on: workflow_dispatch
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: install hivex
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq python3-hivex
+      - name: patch offline registry hives
+        run: |
+          mkdir -p out
+          PYTHONPATH=sharky-hives /usr/bin/python3 - <<'PY'
+          from pathlib import Path
+          import pe_guard
+          pe_guard.configure_system(Path('sharky-hives/SYSTEM.in'), Path('out/SYSTEM'))
+          pe_guard.configure_pe_bcd(Path('sharky-hives/BCD.in'), Path('out/BCD'))
+          print('PATCH_OK')
+          PY
+          ls -l out
+          sha256sum out/*
+      - name: upload patched hives
+        uses: actions/upload-artifact@v4
+        with:
+          name: sharky-hives-patched
+          path: out/*
+          compression-level: 6
+          retention-days: 1
